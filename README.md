@@ -74,7 +74,11 @@ Dönem ödemesinin yanıtına `paidOn` eklendi; ödenmemiş kayıtta `null`'dır
 2. `ALTER ROLE studio_backend PASSWORD '...';` (parolayı hiçbir dosyaya yazmayın).
 3. Bağlantıyı yalnızca user-secrets'e kaydedin:
    `dotnet user-secrets set "ConnectionStrings:StudioDatabase" "Host=...;Port=...;Database=postgres;Username=...;Password=...;SSL Mode=VerifyFull"`
-4. `$env:Storage__Provider = "Postgres"; dotnet run --launch-profile http`
+4. `dotnet run --launch-profile supabase` (bu profil `Storage__Provider=Postgres` ayarlar; parola içermez)
+
+Kısa yol: `scripts/set-supabase-secret.ps1` güçlü bir parola üretir, bağlantıyı user-secrets'e kaydeder ve
+`ALTER ROLE` satırını panoya kopyalar; satırı SQL Editor'da çalıştırmak yeterlidir. Session pooler
+kullanılır (IPv4) ve sertifika doğrulaması için Supabase'in `prod-ca-2021.crt` dosyası verilir.
 
 Ayrıntılar aşağıdaki "Supabase PostgreSQL" bölümündedir.
 
