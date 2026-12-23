@@ -1,10 +1,28 @@
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
 
 namespace StudioManagement.Services;
 
-// Farklı servislerin aynı para doğrulama kurallarını kullanmasını sağlar.
+// Farklı servislerin aynı ad ve para doğrulama kurallarını kullanmasını sağlar.
 public static class InputRules
 {
+    private static readonly CultureInfo Turkish = CultureInfo.GetCultureInfo("tr-TR");
+
+    public static string Name(string? value, string field)
+    {
+        var trimmed = value?.Trim() ?? "";
+        if (trimmed.Length < 2 || trimmed.Length > 100)
+            throw new ValidationException($"{field} boş olamaz; 2-100 karakter olmalıdır.");
+        return trimmed;
+    }
+
+    // Aynı adlı iki salon veya ders türü seçim kutusunda ayırt edilemez.
+    public static void UniqueName(string name, int id, IEnumerable<(int Id, string Name)> existing)
+    {
+        if (existing.Any(x => x.Id != id && string.Compare(x.Name, name, Turkish, CompareOptions.IgnoreCase) == 0))
+            throw new ConflictException($"“{name}” adında bir kayıt zaten var.");
+    }
+
     public static decimal Money(decimal? value, string field)
     {
         // Geçersiz tutar yuvarlanıp kaydedilmez; iki basamağı aşarsa istek reddedilir.

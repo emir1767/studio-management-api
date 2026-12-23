@@ -90,6 +90,43 @@ try {
     Assert ((Send GET '/api/trainers/getTrainerFee/1').Data.hourlyFee -eq 725.50) 'Trainer fee update is readable'
     Assert ((Send GET '/api/dashboard/getDashboardSummary').Data.members -eq 13) 'Dashboard count reflects member creation'
 
+    # Ekleme, düzenleme ve silme: bağlı kaydı olan silinmez (409), silinen kayıt listeden gider (204).
+    foreach ($catalog in @(
+        @{ path = 'rooms'; one = 'Room'; list = 'getRooms' },
+        @{ path = 'lesson-types'; one = 'LessonType'; list = 'getLessonTypes' },
+        @{ path = 'trainers'; one = 'Trainer'; list = 'getTrainers' })) {
+        $base = "/api/$($catalog.path)"
+        $newId = (Send POST "$base/create$($catalog.one)" @{ name = '  Deneme Kaydi '; hourlyFee = 400 } 201).Data.id
+        $null = Send PUT "$base/update$($catalog.one)/$newId" @{ name = 'Guncel Kayit'; hourlyFee = 450.50 }
+        Assert (((Send GET "$base/$($catalog.list)").Data | Where-Object id -eq $newId).name -eq 'Guncel Kayit') "$($catalog.one) create and update are readable"
+        if ($catalog.one -eq 'Trainer') { Assert ((Send GET "$base/getTrainerFee/$newId").Data.hourlyFee -eq 450.50) 'Trainer update saves the fee' }
+        else { $null = Send POST "$base/create$($catalog.one)" @{ name = 'GUNCEL kayit' } 409 }
+        $null = Send DELETE "$base/delete$($catalog.one)/$newId" $null 204
+        Assert (@((Send GET "$base/$($catalog.list)").Data | Where-Object id -eq $newId).Count -eq 0) "Deleted $($catalog.one) leaves the list"
+        $null = Send DELETE "$base/delete$($catalog.one)/$newId" $null 404
+        $null = Send DELETE "$base/delete$($catalog.one)/1" $null 409
+        $null = Send POST "$base/create$($catalog.one)" @{ name = ' '; hourlyFee = 1 } 400
+        $null = Send PUT "$base/update$($catalog.one)/999999" @{ name = 'Yok Kayit'; hourlyFee = 1 } 404
+    }
+    $doomed = (Send POST '/api/sessions/createSession' @{ date = $today; time = '08.00'; lessonTypeId = 1; roomId = 1; trainerId = 1 } 201).Data.id
+    $null = Send DELETE "/api/sessions/deleteSession/$doomed" $null 204
+    $null = Send GET "/api/sessions/getSessionById/$doomed" $null 404
+    $null = Send DELETE "/api/sessions/deleteSession/$doomed" $null 404
+    $duplicate = (Send POST '/api/members/createMember' @{ name = 'Mukerrer Uye' } 201).Data.id
+    $null = Send PUT "/api/members/updateMemberLessons/$duplicate" @{ lessonTypeIds = @(2) }
+    $null = Send PUT "/api/members/updateMemberDue/$duplicate/$period" @{ amount = 10; isPaid = $true }
+    $null = Send DELETE "/api/members/deleteMember/$duplicate" $null 409
+    Assert ((Send GET "/api/members/getMemberLessons/$duplicate").Data.lessons.Count -eq 1) 'Refused member delete keeps related records'
+    Assert (-not (Send PUT "/api/members/updateMemberStatus/$duplicate" @{ isActive = $false }).Data.isActive) 'Member can be set inactive'
+    Assert ((Send GET '/api/dashboard/getDashboardSummary').Data.members -eq 13) 'Inactive member is not counted'
+    $null = Send PUT "/api/members/updateMemberStatus/$duplicate" @{} 400
+    $null = Send DELETE "/api/members/deleteMemberDue/$duplicate/$period" $null 204
+    Assert (-not (Send GET "/api/members/getMemberDue/$duplicate/$period").Data.isRecorded) 'Deleted due returns to unrecorded'
+    $null = Send DELETE "/api/members/deleteMemberDue/$duplicate/$period" $null 404
+    $null = Send PUT "/api/members/updateMemberDue/$duplicate/$period" @{ amount = 10; isPaid = $false }
+    $null = Send DELETE "/api/members/deleteMember/$duplicate" $null 204
+    $null = Send GET "/api/members/getMemberById/$duplicate" $null 404
+
     $sessionBody.time = '25.90'
     $null = Send POST '/api/sessions/createSession' $sessionBody 400
     $sessionBody.time = '12.30'; $sessionBody.roomId = 999
@@ -119,6 +156,30 @@ try {
     Assert ($swagger.Raw -match 'Swagger UI') 'Swagger UI HTML is served'
     $null = Send GET '/swagger/swagger-ui-bundle.js'
     $null = Send GET '/swagger/swagger-ui.css'
+    # Ders kaydı silme: yalnızca seçilen üye–ders kaydı kalkar, üye ve ders türü kalır.
+    $student = (Send POST '/api/members/createMember' @{ name = 'Rapor Üyesi' } 201).Data
+    $null = Send PUT "/api/members/updateMemberLessons/$($student.id)" @{ lessonTypeIds = @(1, 2) }
+    $null = Send DELETE "/api/members/deleteMemberLesson/$($student.id)/1" $null 204
+    $left = (Send GET "/api/members/getMemberLessons/$($student.id)").Data
+    Assert ($left.lessons.Count -eq 1 -and $left.lessons[0].id -eq 2) 'Removing one enrollment keeps the others'
+    $null = Send DELETE "/api/members/deleteMemberLesson/$($student.id)/1" $null 404
+    $null = Send GET "/api/lesson-types/getLessonTypes"
+
+    # Rapor: biri ödenmiş biri bekleyen iki 1.000 TL aidatta tahsilat yalnızca 1.000 TL artar.
+    $before = (Send GET '/api/reports/getDueReport?months=1').Data
+    $other = (Send POST '/api/members/createMember' @{ name = 'Rapor Üyesi 2' } 201).Data
+    $paid = (Send PUT "/api/members/updateMemberDue/$($student.id)/$period" @{ amount = 1000; isPaid = $true }).Data
+    Assert ($paid.paidOn -eq $today) 'Marking a due paid records the payment day'
+    $null = Send PUT "/api/members/updateMemberDue/$($other.id)/$period" @{ amount = 1000; isPaid = $false }
+    $after = (Send GET '/api/reports/getDueReport?months=1').Data
+    Assert ($after.totals.collected - $before.totals.collected -eq 1000) 'Report adds only the paid due to collected'
+    Assert ($after.totals.pending - $before.totals.pending -eq 1000) 'Report keeps the unpaid due as pending'
+    Assert ($after.weeks[-1].collected - $before.weeks[-1].collected -eq 1000) 'This week shows the new payment'
+    $three = (Send GET '/api/reports/getDueReport?months=3&weeks=2').Data
+    Assert ($three.months.Count -eq 3 -and $three.weeks.Count -eq 2 -and $three.toPeriod -eq $period) 'Report covers the requested months and weeks'
+    $null = Send GET '/api/reports/getDueReport?months=0' $null 400
+    $null = Send GET '/api/reports/getDueReport?to=2026-13' $null 400
+
     $spec = (Send GET '/swagger/v1/swagger.json').Data
     Assert ($null -ne $spec.paths.'/api/dashboard/getDashboardSummary'.get -and $null -ne $spec.paths.'/api/sessions/createSession'.post) 'Swagger documents read and write routes'
     $expectedOperations = @(
@@ -142,14 +203,29 @@ try {
         'GET /api/trainers/getTrainers',
         'GET /api/trainers/getTrainerFee/{id}',
         'PUT /api/trainers/updateTrainerFee/{id}',
-        'GET /api/lesson-types/getLessonTypes'
+        'GET /api/lesson-types/getLessonTypes',
+        'PUT /api/members/updateMemberStatus/{id}',
+        'DELETE /api/members/deleteMember/{id}',
+        'DELETE /api/members/deleteMemberDue/{id}/{period}',
+        'DELETE /api/sessions/deleteSession/{id}',
+        'POST /api/rooms/createRoom',
+        'PUT /api/rooms/updateRoom/{id}',
+        'DELETE /api/rooms/deleteRoom/{id}',
+        'POST /api/trainers/createTrainer',
+        'PUT /api/trainers/updateTrainer/{id}',
+        'DELETE /api/trainers/deleteTrainer/{id}',
+        'POST /api/lesson-types/createLessonType',
+        'PUT /api/lesson-types/updateLessonType/{id}',
+        'DELETE /api/lesson-types/deleteLessonType/{id}',
+        'DELETE /api/members/deleteMemberLesson/{id}/{lessonTypeId}',
+        'GET /api/reports/getDueReport'
     )
     $actualOperations = @(foreach ($path in $spec.paths.PSObject.Properties) {
         foreach ($operation in $path.Value.PSObject.Properties) {
             "$($operation.Name.ToUpperInvariant()) $($path.Name)"
         }
     })
-    Assert ($actualOperations.Count -eq 21 -and -not (Compare-Object $expectedOperations $actualOperations)) 'Swagger exposes only the 21 descriptive operations'
+    Assert ($actualOperations.Count -eq 36 -and -not (Compare-Object $expectedOperations $actualOperations)) 'Swagger exposes only the 36 descriptive operations'
     $legacyOperations = @(
         'GET /api/dashboard/summary',
         'GET /api/members',

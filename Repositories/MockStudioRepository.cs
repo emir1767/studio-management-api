@@ -19,6 +19,9 @@ public class MockStudioRepository : IStudioRepository
     private readonly List<MembershipDue> dues;
     private int nextSessionId = 5;
     private int nextMemberId = 13;
+    private int nextRoomId = 4;
+    private int nextTrainerId = 5;
+    private int nextLessonTypeId = 4;
     private readonly StudioClock clock;
     private readonly bool dailyDemoDates;
     private readonly DateOnly seedDate;
@@ -36,16 +39,53 @@ public class MockStudioRepository : IStudioRepository
             new(4, today.AddDays(-1), new TimeOnly(16, 0), 1, 1, 4)
         ];
         var period = today.ToString("yyyy-MM", CultureInfo.InvariantCulture);
-        dues = [new(1, period, 1800, true), new(2, period, 1800, false)];
+        dues = [new(1, period, 1800, true, today), new(2, period, 1800, false)];
     }
 
     // Kopya listeler ve değiştirilemez record'lar, verinin dışarıdan değiştirilmesini önler.
 
     // Salon, eğitmen ve ders türü
-    public IReadOnlyList<Room> GetRooms() => rooms.ToArray();
-    public IReadOnlyList<LessonType> GetLessonTypes() => lessonTypes.ToArray();
+    public IReadOnlyList<Room> GetRooms() { lock (gate) return rooms.ToArray(); }
+    public Room AddRoom(string name)
+    {
+        lock (gate)
+        {
+            var room = new Room(nextRoomId++, name);
+            rooms.Add(room);
+            return room;
+        }
+    }
+    public void UpdateRoom(Room room) { lock (gate) rooms[rooms.FindIndex(x => x.Id == room.Id)] = room; }
+    public void DeleteRoom(int id) { lock (gate) rooms.RemoveAll(x => x.Id == id); }
+
+    public IReadOnlyList<LessonType> GetLessonTypes() { lock (gate) return lessonTypes.ToArray(); }
+    public LessonType AddLessonType(string name)
+    {
+        lock (gate)
+        {
+            var lessonType = new LessonType(nextLessonTypeId++, name);
+            lessonTypes.Add(lessonType);
+            return lessonType;
+        }
+    }
+    public void UpdateLessonType(LessonType lessonType)
+    {
+        lock (gate) lessonTypes[lessonTypes.FindIndex(x => x.Id == lessonType.Id)] = lessonType;
+    }
+    public void DeleteLessonType(int id) { lock (gate) lessonTypes.RemoveAll(x => x.Id == id); }
+
     public IReadOnlyList<Trainer> GetTrainers() { lock (gate) return trainers.ToArray(); }
     public Trainer? GetTrainer(int id) { lock (gate) return trainers.Find(x => x.Id == id); }
+    public Trainer AddTrainer(string name, decimal hourlyFee)
+    {
+        lock (gate)
+        {
+            var trainer = new Trainer(nextTrainerId++, name, hourlyFee);
+            trainers.Add(trainer);
+            return trainer;
+        }
+    }
+    public void DeleteTrainer(int id) { lock (gate) trainers.RemoveAll(x => x.Id == id); }
     public void UpdateTrainer(Trainer trainer)
     {
         lock (gate) trainers[trainers.FindIndex(x => x.Id == trainer.Id)] = trainer;
@@ -73,6 +113,7 @@ public class MockStudioRepository : IStudioRepository
     {
         lock (gate) sessions[sessions.FindIndex(x => x.Id == session.Id)] = session;
     }
+    public void DeleteSession(int id) { lock (gate) sessions.RemoveAll(x => x.Id == id); }
 
     // Üye ve aylık aidat tutarı
     public IReadOnlyList<Member> GetMembers() { lock (gate) return members.ToArray(); }
@@ -103,10 +144,33 @@ public class MockStudioRepository : IStudioRepository
         }
     }
 
+    public void UpdateMemberStatus(int id, bool isActive)
+    {
+        lock (gate)
+        {
+            var index = members.FindIndex(x => x.Id == id);
+            members[index] = members[index] with { IsActive = isActive };
+        }
+    }
+    public void DeleteMember(int id)
+    {
+        lock (gate)
+        {
+            enrollments.RemoveAll(x => x.MemberId == id);
+            dues.RemoveAll(x => x.MemberId == id);
+            members.RemoveAll(x => x.Id == id);
+        }
+    }
+
     // Üye ders kayıtları
+    public int CountEnrollments(int lessonTypeId) { lock (gate) return enrollments.Count(x => x.LessonTypeId == lessonTypeId); }
     public IReadOnlyList<Enrollment> GetEnrollments(int memberId)
     {
         lock (gate) return enrollments.Where(x => x.MemberId == memberId).ToArray();
+    }
+    public void DeleteEnrollment(int memberId, int lessonTypeId)
+    {
+        lock (gate) enrollments.RemoveAll(x => x.MemberId == memberId && x.LessonTypeId == lessonTypeId);
     }
     public void ReplaceEnrollments(int memberId, IReadOnlyList<int> lessonTypeIds)
     {
@@ -121,6 +185,21 @@ public class MockStudioRepository : IStudioRepository
     public MembershipDue? GetDue(int memberId, string period)
     {
         lock (gate) return dues.Find(x => x.MemberId == memberId && x.Period == period);
+    }
+    public bool HasPaidDue(int memberId) { lock (gate) return dues.Exists(x => x.MemberId == memberId && x.IsPaid); }
+    public void DeleteDue(int memberId, string period)
+    {
+        lock (gate) dues.RemoveAll(x => x.MemberId == memberId && x.Period == period);
+    }
+    // Dönem "yyyy-MM" biçiminde olduğu için metin karşılaştırması tarih sırasını verir.
+    public IReadOnlyList<MembershipDue> GetDues(string fromPeriod, string toPeriod)
+    {
+        lock (gate) return dues.Where(x => string.CompareOrdinal(x.Period, fromPeriod) >= 0
+            && string.CompareOrdinal(x.Period, toPeriod) <= 0).ToArray();
+    }
+    public IReadOnlyList<MembershipDue> GetDuesPaidBetween(DateOnly from, DateOnly to)
+    {
+        lock (gate) return dues.Where(x => x.IsPaid && x.PaidOn >= from && x.PaidOn <= to).ToArray();
     }
     public void SaveDue(MembershipDue due)
     {

@@ -4,6 +4,84 @@
 Öğrenci backend yazmadan projeyi çalıştırır, bir isteği katmanlar boyunca izler
 ve JSON yanıtını React panelinde kullanır. Tek C# projesi: `StudioManagement.csproj`.
 
+## Proje özeti ve kendi katkılarım
+
+**Konu:** Pilates stüdyosu yönetimi. Üyeler, salonlar, eğitmenler, ders türleri,
+ders programı, üye–ders kayıtları, aylık aidatlar ve aidat raporu tek API'den
+yönetilir. React arayüzü ([studio-management-ui](../studio-management-ui)) veriyi
+Supabase'den doğrudan değil, yalnızca bu API üzerinden okur ve değiştirir.
+
+**Başlangıç reposu:** [goncakoprulu/studio-management-api](https://github.com/goncakoprulu/studio-management-api).
+Geliştirmeler `developer` dalındadır; çalıştığı doğrulandıktan sonra `main`'e PR açılır.
+
+### Mimari: bir isteğin yolu
+
+```text
+React (services/*.js) → HTTP → Controller → Service → IStudioRepository → Postgres (Supabase) / Memory
+```
+
+- **Controller** isteği alır ve HTTP yanıtını seçer (200, 201, 204).
+- **Service** iş kuralını uygular: ad doğrulama, "salonda ders varsa silme" gibi.
+- **Repository** veritabanı işlemini yapar. `IStudioRepository` sözleşmedir;
+  `PostgresStudioRepository` Supabase'e, `MockStudioRepository` belleğe yazar.
+- Hatalar `ApiExceptionFilter`'da HTTP koduna çevrilir: doğrulama **400**,
+  bulunamadı **404**, kurala takılan işlem (`ConflictException`) **409**.
+
+Örnek: salon silme → `RoomsController.Delete` → `RoomService.Delete` (salonda
+ders varsa `ConflictException`, yani 409) → `IStudioRepository.DeleteRoom` →
+`DELETE FROM studio.rooms`.
+
+### Hazır gelenler, değiştirdiklerim, eklediklerim
+
+| | Ne | Dosyalar |
+|---|---|---|
+| Hazır | Listeleme; üye ve oturum ekleme/düzenleme; ders kayıtlarını toplu güncelleme; aylık aidat ve dönem ödemesi; eğitmen ücreti; Memory ve Postgres repository; Swagger | Başlangıç reposu |
+| Eklendi | Salon, eğitmen ve ders türü **ekleme, düzenleme, silme** | `RoomsController`, `TrainersController`, `LessonTypesController`, ilgili servisler, `DTOs/CatalogDtos.cs` |
+| Eklendi | Oturum silme; üye silme ve **pasife alma** (`isActive`) | `SessionService.Delete`, `MemberService.Delete / UpdateStatus` |
+| Eklendi | Tek bir **üye–ders kaydını silme**; üye, ders türü ve diğer kayıtlar korunur | `MemberLessonService.DeleteLesson`, `DELETE /api/members/deleteMemberLesson/{id}/{lessonTypeId}` |
+| Eklendi | **Hatalı aidat kaydını silme** | `MembershipFeeService.DeleteDue` |
+| Eklendi | **Aidat raporu API'de**: tahsil edilen ve bekleyen ayrı; aylık ve **haftalık** tahsilat | `ReportsController`, `ReportService`, `DTOs/ReportDtos.cs` |
+| Eklendi | Aidatın **ödeme günü** (`paid_on`); haftalık rapor buna göre toplanır | `Models/MembershipDue.cs`, `MembershipFeeService.UpdateDue` |
+| Eklendi | Silme koruması: salonda / eğitmende / ders türünde ders varsa, üyenin ödenmiş aidatı varsa **409** ve nedeni | Servislerdeki `Delete` metotları, `Services/ConflictException.cs` |
+| Değişti | Ad doğrulaması tek yerde (`InputRules.Name`); salon ve ders türü adları benzersiz | `Services/InputRules.cs` |
+| Değişti | CORS `DELETE` yöntemine izin verir; Postgres yabancı anahtar hatası 409 olur | `Program.cs`, `Controllers/ApiExceptionFilter.cs` |
+| Eklendi | Veritabanı değişikliği: `is_active`, `paid_on`, silme/ekleme yetkileri | `database/03_delete_and_status.sql` |
+| Eklendi | Yeni işlemlerin otomatik testleri (193 kontrol) | `scripts/verify-api.ps1` |
+
+**Neden bu kararlar?**
+- *Ödenmiş aidatı olan üye silinmez, pasife alınır:* tahsilat geçmişi ve raporlar bozulmasın.
+- *Bağlı dersi olan salon silinmez:* program sahipsiz kalmasın; önce ders başka salona taşınır.
+- *Rapor tek istekte:* eskiden arayüz her üye ve her ay için ayrı istek atıyordu
+  (12 üye × 6 ay = 72 istek). Şimdi API aralıktaki kayıtları **iki sorguyla** okur
+  (`GetDues`, `GetDuesPaidBetween`) ve toplamı hesaplar.
+- *Kaydı olmayan dönem tutara katılmaz:* biri ödenmiş, biri bekleyen iki 1.000 TL
+  aidatta tahsilat 1.000 TL görünür.
+
+### Yeni adresler
+
+| İşlem | Adres | Başarılı | Engel |
+|---|---|---|---|
+| Aidat raporu | GET `/api/reports/getDueReport?months=3&weeks=4&to=2026-12` | 200 | Ay/hafta 1–12 değilse 400 |
+| Üye–ders kaydını sil | DELETE `/api/members/deleteMemberLesson/{id}/{lessonTypeId}` | 204 | Kayıt yoksa 404 |
+
+Rapor yanıtı: `totals` (collected, pending, unrecordedCount), `months` (her ay),
+`weeks` (pazartesi başlayan haftalar, ödeme gününe göre) ve `dues` (satırlar).
+Dönem ödemesinin yanıtına `paidOn` eklendi; ödenmemiş kayıtta `null`'dır.
+
+### Supabase ile çalıştırma (kısa)
+
+1. Supabase SQL Editor'da sırayla `database/01_schema.sql`, `02_seed.sql`, `03_delete_and_status.sql`.
+2. `ALTER ROLE studio_backend PASSWORD '...';` (parolayı hiçbir dosyaya yazmayın).
+3. Bağlantıyı yalnızca user-secrets'e kaydedin:
+   `dotnet user-secrets set "ConnectionStrings:StudioDatabase" "Host=...;Port=...;Database=postgres;Username=...;Password=...;SSL Mode=VerifyFull"`
+4. `dotnet run --launch-profile supabase` (bu profil `Storage__Provider=Postgres` ayarlar; parola içermez)
+
+Kısa yol: `scripts/set-supabase-secret.ps1` güçlü bir parola üretir, bağlantıyı user-secrets'e kaydeder ve
+`ALTER ROLE` satırını panoya kopyalar; satırı SQL Editor'da çalıştırmak yeterlidir. Session pooler
+kullanılır (IPv4) ve sertifika doğrulaması için Supabase'in `prod-ca-2021.crt` dosyası verilir.
+
+Ayrıntılar aşağıdaki "Supabase PostgreSQL" bölümündedir.
+
 ## Çalıştırma
 
 Ön koşul: [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
@@ -63,6 +141,7 @@ Swagger'da `GET /api/dashboard/getDashboardSummary` → **Try it out** → **Exe
 | Üye listesi ve üye adı | `MembersController.cs` | `MemberService.cs` |
 | Üyenin ders seçimleri | `MembersController.cs` | `MemberLessonService.cs` |
 | Aylık aidat ve dönem ödemesi | `MembersController.cs` | `MembershipFeeService.cs` |
+| Aidat raporu | `ReportsController.cs` | `ReportService.cs` |
 
 Örneğin `PUT /api/trainers/updateTrainerFee/1` için
 `TrainersController.UpdateFee → TrainerService.UpdateTrainerFee →
@@ -117,11 +196,28 @@ Tablodaki JSON yanıt örneğidir; listeler kısaltılmıştır. `{id}` sayıdı
 | Ders türü seçimi | GET `/api/lesson-types/getLessonTypes` | LessonTypeService.GetLessonTypes | `[{"id":1,"name":"Reformer"}]` |
 | Ders Programı | GET `/api/sessions/getSessions?date=2026-12-03&roomId=1` | SessionService.GetSessions | `[{"id":1,"date":"2026-12-03","time":"17.00","lessonTypeId":1,"lesson":"Reformer","roomId":1,"room":"Salon 1","trainerId":1,"trainer":"Ece"}]` |
 | Oturum detayı / kaydet | GET `/api/sessions/getSessionById/{id}`, PUT `/api/sessions/updateSession/{id}`, POST `/api/sessions/createSession` | SessionService.GetById / Update / Create | `{"id":5,"date":"2026-12-03","time":"19.00","lessonTypeId":1,"lesson":"Reformer","roomId":1,"room":"Salon 1","trainerId":1,"trainer":"Ece"}` |
-| Üyeler | GET `/api/members/getMembers` | MemberService.GetMembers | `[{"id":1,"name":"Örnek Üye 01"}]` |
-| Üye detayı / kaydet | GET `/api/members/getMemberById/{id}`, PUT `/api/members/updateMember/{id}`, POST `/api/members/createMember` | MemberService.GetById / Update / Create | `{"id":13,"name":"Kurgusal Üye"}` |
+| Üyeler | GET `/api/members/getMembers` | MemberService.GetMembers | `[{"id":1,"name":"Örnek Üye 01","isActive":true}]` |
+| Üye detayı / kaydet | GET `/api/members/getMemberById/{id}`, PUT `/api/members/updateMember/{id}`, POST `/api/members/createMember` | MemberService.GetById / Update / Create | `{"id":13,"name":"Kurgusal Üye","isActive":true}` |
 | Üyenin dersleri | GET `/api/members/getMemberLessons/{id}`, PUT `/api/members/updateMemberLessons/{id}` | MemberLessonService.GetLessons / UpdateLessons | `{"memberId":1,"lessons":[{"id":1,"name":"Reformer"}]}` |
 | Aylık aidat tanımı | GET `/api/members/getMemberMonthlyFee/{id}`, PUT `/api/members/updateMemberMonthlyFee/{id}` | MembershipFeeService.GetMonthlyFee / UpdateMonthlyFee | `{"memberId":1,"monthlyFee":1800,"currency":"TRY"}` |
 | Dönem ödeme durumu | GET `/api/members/getMemberDue/{id}/{period}`, PUT `/api/members/updateMemberDue/{id}/{period}` | MembershipFeeService.GetDue / UpdateDue | `{"memberId":1,"period":"2026-12","amount":1800,"isPaid":true,"isRecorded":true,"currency":"TRY"}` |
+
+### Ekleme, düzenleme ve silme
+
+| Kayıt | Adresler | Silme kuralı |
+|---|---|---|
+| Salon | POST `/api/rooms/createRoom`, PUT `/api/rooms/updateRoom/{id}`, DELETE `/api/rooms/deleteRoom/{id}` | Programda dersi varsa 409 |
+| Eğitmen | POST `/api/trainers/createTrainer`, PUT `/api/trainers/updateTrainer/{id}`, DELETE `/api/trainers/deleteTrainer/{id}` | Programda dersi varsa 409 |
+| Ders türü | POST `/api/lesson-types/createLessonType`, PUT `/api/lesson-types/updateLessonType/{id}`, DELETE `/api/lesson-types/deleteLessonType/{id}` | Programda dersi veya üye kaydı varsa 409 |
+| Oturum | DELETE `/api/sessions/deleteSession/{id}` | Kısıt yok |
+| Üye | PUT `/api/members/updateMemberStatus/{id}`, DELETE `/api/members/deleteMember/{id}` | Ödenmiş aidatı varsa 409; üye pasife alınır |
+| Dönem kaydı | DELETE `/api/members/deleteMemberDue/{id}/{period}` | Kısıt yok |
+| Üye–ders kaydı | DELETE `/api/members/deleteMemberLesson/{id}/{lessonTypeId}` | Yalnızca o kayıt silinir |
+
+Başarılı silme 204 döner ve gövdesi yoktur. Üye silinince ders kayıtları ve
+ödenmemiş dönemleri de silinir. Pasif üye listede kalır (`isActive:false`),
+özet sayısına katılmaz. Salon ve ders türü adları benzersizdir.
+Kurallar servislerdedir; engellenen işlem `ConflictException` ile bildirilir.
 
 Tarih ve salon filtreleri isteğe bağlıdır; beraber kullanılırsa iki koşul da
 uygulanır. `date` İzmir yerel günüdür; UTC zaman damgası değildir.
@@ -170,8 +266,8 @@ React Oda kartı doğrudan **`summary.rooms`** okur:
 `session.id`, `session.time`, `session.lesson`, `session.room`, `session.trainer`
 alanlarını kullanır; `roomCount` veya `trainerName` gibi alanlar yoktur.
 
-`Toolbar` içindeki `studio.name` yerel kalır. Sidebar, DashboardLayout,
-AppFooter ve henüz tanımlanmamış Raporlar için endpoint yoktur.
+`Toolbar` içindeki `studio.name` yerel kalır. Sidebar, DashboardLayout
+ve AppFooter için endpoint yoktur. Raporlar `GET /api/reports/getDueReport` kullanır.
 
 ## Örnek veri ve kalıcılık
 
@@ -197,20 +293,21 @@ C# modellerinden türetilmiştir; daha önce var olan bir Supabase şeması vars
 | Trainer | `trainers(id, name, hourly_fee)` |
 | LessonType | `lesson_types(id, name)` |
 | Session | `sessions(id, session_date, start_time, lesson_type_id, room_id, trainer_id)` |
-| Member | `members(id, name, monthly_fee)` |
+| Member | `members(id, name, monthly_fee, is_active)` |
 | Enrollment | `enrollments(member_id, lesson_type_id)` |
-| MembershipDue | `membership_dues(member_id, period, amount, is_paid)` |
+| MembershipDue | `membership_dues(member_id, period, amount, is_paid, paid_on)` |
 
 DTO'daki `lesson`, `room`, `trainer` ilgili kimliklerden okunur; `currency`
 servisin `TRY` değeridir, `isRecorded` dönem kaydının varlığından hesaplanır.
 JSON saat metni SQL `time` alanına çevrilir. Üye ve oturum kimliklerini DB üretir.
 
 1. Ayrılmış boş bir Supabase ders projesinde **SQL Editor** açın; yönetici
-   (`postgres`) rolüyle önce `database/01_schema.sql`, sonra `database/02_seed.sql`
-   içeriğini çalıştırın. İlk dosya `studio` şemasını, yedi tabloyu, ilişkileri,
+   (`postgres`) rolüyle sırayla `database/01_schema.sql`, `database/02_seed.sql`
+   ve `database/03_delete_and_status.sql` içeriğini çalıştırın. İlk dosya `studio` şemasını, yedi tabloyu, ilişkileri,
    RLS ve `studio_backend` rolünü oluşturur. İsimler zaten varsa hata verir;
    mevcut şemayı silmeyin. İkinci dosya yalnızca sentetik veri ekler ve tekrar
-   çalıştırıldığında mevcut kayıtları ezmez. Tarihler ilk seed gününe göredir.
+   çalıştırıldığında mevcut kayıtları ezmez. Üçüncü dosya silme yetkilerini,
+   `is_active` ve `paid_on` sütunlarını ekler; ilk ikisini daha önce kurduysanız yalnızca onu çalıştırın. Tarihler ilk seed gününe göredir.
 2. `studio_backend` için özel bir yönetici oturumunda güçlü bir parola atayın:
    `ALTER ROLE studio_backend PASSWORD '<yalnızca sizin belirlediğiniz parola>';`.
    Gerçek parolayı proje dosyasına veya paylaşılacak SQL'e kaydetmeyin.

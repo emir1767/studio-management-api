@@ -7,7 +7,7 @@ using StudioManagement.Repositories;
 namespace StudioManagement.Services;
 
 // Varsayılan aylık aidatı ve her aya ait gerçek ödeme kaydını ayrı yönetir.
-public class MembershipFeeService(IStudioRepository repository, MemberService members)
+public class MembershipFeeService(IStudioRepository repository, MemberService members, StudioClock clock)
 {
     public MonthlyFeeDto GetMonthlyFee(int id) => new(id, members.GetRequiredMember(id).MonthlyFee, "TRY");
 
@@ -26,7 +26,7 @@ public class MembershipFeeService(IStudioRepository repository, MemberService me
         var due = repository.GetDue(id, period);
         // Kayıt yoksa sadece önerilen tutar gösterilir; ödeme yapılmış sayılmaz.
         return new MembershipDueDto(id, period, due?.Amount ?? member.MonthlyFee,
-            due?.IsPaid ?? false, due is not null, "TRY");
+            due?.IsPaid ?? false, due is not null, due?.PaidOn, "TRY");
     }
 
     public MembershipDueDto UpdateDue(int id, string period, MembershipDueRequest request)
@@ -35,11 +35,24 @@ public class MembershipFeeService(IStudioRepository repository, MemberService me
         ValidatePeriod(period);
         var amount = InputRules.Money(request.Amount, "Dönem tutarı");
         if (request.IsPaid is null) throw new ValidationException("isPaid alanı zorunludur.");
-        repository.SaveDue(new MembershipDue(id, period, amount, request.IsPaid.Value));
+        var isPaid = request.IsPaid.Value;
+        // Ödeme günü ilk "ödendi" işaretinde yazılır; yalnızca tutar düzeltilirse değişmez.
+        var previous = repository.GetDue(id, period);
+        DateOnly? paidOn = !isPaid ? null : previous is { IsPaid: true } ? previous.PaidOn ?? clock.Today : clock.Today;
+        repository.SaveDue(new MembershipDue(id, period, amount, isPaid, paidOn));
         return GetDue(id, period);
     }
 
-    private static void ValidatePeriod(string period)
+    // Yanlış açılan dönem kaydını kaldırır; dönem yeniden "kaydedilmedi" durumuna döner.
+    public void DeleteDue(int id, string period)
+    {
+        members.GetRequiredMember(id);
+        ValidatePeriod(period);
+        if (repository.GetDue(id, period) is null) throw new KeyNotFoundException("Bu dönem için aidat kaydı bulunamadı.");
+        repository.DeleteDue(id, period);
+    }
+
+    internal static void ValidatePeriod(string period)
     {
         if (period.Length != 7 || !DateOnly.TryParseExact(period + "-01", "yyyy-MM-dd",
                 CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
