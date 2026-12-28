@@ -9,7 +9,8 @@ public class DashboardService(IStudioRepository repository)
     public DashboardSummaryDto GetSummary()
     {
         var rooms = repository.GetRooms().Count;
-        var members = repository.GetMembers().Count;
+        // Pasife alınan üyeler geçmiş için saklanır, sayıya katılmaz.
+        var members = repository.GetMembers().Count(x => x.IsActive);
         var trainers = repository.GetTrainers().Count;
         return new DashboardSummaryDto(
             rooms,

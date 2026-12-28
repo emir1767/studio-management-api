@@ -38,6 +38,20 @@ public class MembersController(
         return Ok(members.Update(id, request));
     }
 
+    [HttpPut("updateMemberStatus/{id:int}")]
+    public ActionResult<MemberDto> UpdateStatus(int id, MemberStatusRequest request)
+    {
+        return Ok(members.UpdateStatus(id, request));
+    }
+
+    [HttpDelete("deleteMember/{id:int}")]
+    public IActionResult Delete(int id)
+    {
+        members.Delete(id);
+        // 204: silme başarılı, döndürülecek içerik yok.
+        return NoContent();
+    }
+
     [HttpGet("getMemberLessons/{id:int}")]
     public ActionResult<MemberLessonsDto> GetLessons(int id)
     {
@@ -48,6 +62,14 @@ public class MembersController(
     public ActionResult<MemberLessonsDto> UpdateLessons(int id, MemberLessonsRequest request)
     {
         return Ok(lessons.UpdateLessons(id, request));
+    }
+
+    [HttpDelete("deleteMemberLesson/{id:int}/{lessonTypeId:int}")]
+    public IActionResult DeleteLesson(int id, int lessonTypeId)
+    {
+        lessons.DeleteLesson(id, lessonTypeId);
+        // 204: silme başarılı, döndürülecek içerik yok.
+        return NoContent();
     }
 
     [HttpGet("getMemberMonthlyFee/{id:int}")]
@@ -72,5 +94,13 @@ public class MembersController(
     public ActionResult<MembershipDueDto> UpdateDue(int id, string period, MembershipDueRequest request)
     {
         return Ok(fees.UpdateDue(id, period, request));
+    }
+
+    [HttpDelete("deleteMemberDue/{id:int}/{period}")]
+    public IActionResult DeleteDue(int id, string period)
+    {
+        fees.DeleteDue(id, period);
+        // 204: silme başarılı, döndürülecek içerik yok.
+        return NoContent();
     }
 }

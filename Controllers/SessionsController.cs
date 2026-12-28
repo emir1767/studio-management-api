@@ -4,7 +4,7 @@ using StudioManagement.Services;
 
 namespace StudioManagement.Controllers;
 
-// Programı listeler; oturum ekleme ve güncelleme isteklerini servise iletir.
+// Programı listeler; oturum ekleme, güncelleme ve silme isteklerini servise iletir.
 [ApiController]
 [Route("api/sessions")]
 public class SessionsController(SessionService service) : ControllerBase
@@ -37,5 +37,13 @@ public class SessionsController(SessionService service) : ControllerBase
     public ActionResult<SessionDto> Update(int id, SessionRequest request)
     {
         return Ok(service.Update(id, request));
+    }
+
+    [HttpDelete("deleteSession/{id:int}")]
+    public IActionResult Delete(int id)
+    {
+        service.Delete(id);
+        // 204: silme başarılı, döndürülecek içerik yok.
+        return NoContent();
     }
 }

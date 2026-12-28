@@ -3,7 +3,7 @@ using System.ComponentModel.DataAnnotations;
 namespace StudioManagement.DTOs;
 
 // Üye, ders kaydı ve aidat işlemlerinde kullanılan JSON alanlarını tanımlar.
-public record MemberDto(int Id, string Name);
+public record MemberDto(int Id, string Name, bool IsActive);
 
 public record MemberLessonsDto(
     int MemberId,
@@ -20,6 +20,7 @@ public record MembershipDueDto(
     decimal Amount,
     bool IsPaid,
     bool IsRecorded,
+    DateOnly? PaidOn,
     string Currency);
 
 public class MemberRequest
@@ -27,6 +28,13 @@ public class MemberRequest
     [Required(ErrorMessage = "Üye adı zorunludur.")]
     [StringLength(100, MinimumLength = 2, ErrorMessage = "Üye adı 2-100 karakter olmalıdır.")]
     public string Name { get; set; } = "";
+}
+
+// Ödeme geçmişi olan üye silinmez; isActive=false ile pasife alınır.
+public class MemberStatusRequest
+{
+    [Required(ErrorMessage = "Üyelik durumu (isActive) zorunludur.")]
+    public bool? IsActive { get; set; }
 }
 
 // Boş dizi tüm ders seçimlerini kaldırır; alanı hiç göndermemek geçersizdir.

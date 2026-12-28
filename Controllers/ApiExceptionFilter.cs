@@ -2,10 +2,11 @@ using System.ComponentModel.DataAnnotations;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Npgsql;
+using StudioManagement.Services;
 
 namespace StudioManagement.Controllers;
 
-// Geçersiz giriş, bulunamayan kayıt ve veritabanı hatasını farklı HTTP durumlarıyla döndürür.
+// Geçersiz giriş, bulunamayan kayıt, engellenen işlem ve veritabanı hatasını farklı HTTP durumlarıyla döndürür.
 public class ApiExceptionFilter : IExceptionFilter
 {
     public void OnException(ExceptionContext context)
@@ -14,6 +15,9 @@ public class ApiExceptionFilter : IExceptionFilter
         {
             ValidationException => StatusCodes.Status400BadRequest,
             KeyNotFoundException => StatusCodes.Status404NotFound,
+            ConflictException => StatusCodes.Status409Conflict,
+            // Kontrolden hemen sonra bağlı kayıt eklenirse veritabanı ilişkisi işlemi durdurur.
+            PostgresException { SqlState: PostgresErrorCodes.ForeignKeyViolation } => StatusCodes.Status409Conflict,
             NpgsqlException => StatusCodes.Status503ServiceUnavailable,
             _ => 0
         };
@@ -22,8 +26,13 @@ public class ApiExceptionFilter : IExceptionFilter
         context.Result = new ObjectResult(new ProblemDetails
         {
             Status = status,
-            Title = status switch { 400 => "Giriş geçersiz.", 404 => "Kayıt bulunamadı.", _ => "Veritabanı işlemi tamamlanamadı." },
-            Detail = status == 503 ? "Backend veritabanı bağlantısını ve şemasını kontrol edin." : context.Exception.Message
+            Title = status switch { 400 => "Giriş geçersiz.", 404 => "Kayıt bulunamadı.", 409 => "İşlem yapılamadı.", _ => "Veritabanı işlemi tamamlanamadı." },
+            Detail = context.Exception switch
+            {
+                PostgresException when status == 409 => "Bu kayıt başka kayıtlarda kullanılıyor. Listeyi yenileyip tekrar deneyin.",
+                NpgsqlException => "Backend veritabanı bağlantısını ve şemasını kontrol edin.",
+                _ => context.Exception.Message
+            }
         }) { StatusCode = status };
         context.ExceptionHandled = true;
     }
