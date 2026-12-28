@@ -6,8 +6,21 @@ INSERT INTO studio.rooms (id, name) VALUES (1, 'Salon 1'), (2, 'Salon 2'), (3, '
 INSERT INTO studio.trainers (id, name, hourly_fee) VALUES
     (1, 'Ece', 600), (2, 'Deniz', 550), (3, 'Ada', 650), (4, 'Can', 500) ON CONFLICT DO NOTHING;
 INSERT INTO studio.lesson_types (id, name) VALUES (1, 'Reformer'), (2, 'Mat Pilates'), (3, 'Yoga') ON CONFLICT DO NOTHING;
-INSERT INTO studio.members (id, name, monthly_fee)
-    SELECT id, 'Örnek Üye ' || lpad(id::text, 2, '0'), 1800 FROM generate_series(1, 12) AS id ON CONFLICT DO NOTHING;
+-- Üye adları sentetiktir (rastgele ad ve soyadlar), gerçek kişilere ait değildir.
+INSERT INTO studio.members (id, name, monthly_fee) VALUES
+    (1, 'Ayşe Yılmaz', 1800),
+    (2, 'Zeynep Aksoy', 1800),
+    (3, 'Büşra Polat', 1800),
+    (4, 'Merve Çelik', 1800),
+    (5, 'Selin Şahin', 1800),
+    (6, 'Deniz Aydın', 1800),
+    (7, 'Ece Arslan', 1800),
+    (8, 'Burcu Koç', 1800),
+    (9, 'Ceren Öztürk', 1800),
+    (10, 'Gizem Yıldız', 1800),
+    (11, 'Ebru Kurt', 1800),
+    (12, 'Melis Doğan', 1800)
+    ON CONFLICT DO NOTHING;
 INSERT INTO studio.enrollments (member_id, lesson_type_id)
     SELECT id, (id - 1) % 3 + 1 FROM generate_series(1, 12) AS id ON CONFLICT DO NOTHING;
 INSERT INTO studio.sessions (id, session_date, start_time, lesson_type_id, room_id, trainer_id) VALUES
